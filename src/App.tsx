@@ -170,7 +170,6 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
-        setLoading(true);
         const userProfile: UserProfile = {
           uid: firebaseUser.uid,
           name: firebaseUser.displayName || 'Anonymous',
@@ -184,16 +183,9 @@ export default function App() {
         setUser(userProfile);
         
         // Save user to Firestore with error handling
-        try {
-          // Use setDoc with merge to ensure we don't overwrite custom data like badges
-          await setDoc(doc(db, 'users', firebaseUser.uid), userProfile, { merge: true });
-        } catch (error) {
-          console.error("Critical: Failed to sync user profile to Firestore database:", error);
-          // Here we can use handleFirestoreError if we want to crash/show error boundary
-          // but for basic login we'll just log and continue for now so they can use the app
-          // provided the rules allow them to do other things.
-          toast.error("Account sync failed. Some features may be restricted.");
-        }
+        void setDoc(doc(db, 'users', firebaseUser.uid), userProfile, { merge: true }).catch(error => {
+          toast.error(`Profile sync failed (${error.code}).`);
+        });
       } else {
         setUser(null);
       }
@@ -213,6 +205,11 @@ export default function App() {
       return;
     }
 
+    function reportReadError(error: { code: string }) {
+      setLoadingFriends(false);
+      toast.error(`Database sync failed (${error.code}). Your records could not be loaded.`, { id: 'database-sync' });
+    }
+
     // Listen for entries where user is lender
     const qLender = query(collection(db, 'borrowEntries'), where('lenderID', '==', user.uid));
     const unsubscribeLender = onSnapshot(qLender, (snapshot) => {
@@ -220,7 +217,7 @@ export default function App() {
         .map(doc => ({ id: doc.id, ...doc.data() } as BorrowEntry))
         .filter(e => !e.hiddenByLender);
       setEntries([...lenderEntriesRef.current, ...borrowerEntriesRef.current]);
-    }, (error) => console.error("Lender listener error:", error));
+    }, reportReadError);
 
     // Listen for entries where user is borrower (by email)
     const qBorrower = query(collection(db, 'borrowEntries'), where('borrowerEmail', '==', user.email));
@@ -229,7 +226,7 @@ export default function App() {
         .map(doc => ({ id: doc.id, ...doc.data() } as BorrowEntry))
         .filter(e => !e.hiddenByBorrower);
       setEntries([...lenderEntriesRef.current, ...borrowerEntriesRef.current]);
-    }, (error) => console.error("Borrower listener error:", error));
+    }, reportReadError);
 
     // Listen for friends
     const qFriends = query(collection(db, 'friends'), where('addedBy', '==', user.uid));
@@ -237,14 +234,14 @@ export default function App() {
       const friendsList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Friend));
       setFriends(friendsList);
       setLoadingFriends(false);
-    });
+    }, reportReadError);
 
     // Listen for friend requests
     const qRequests = query(collection(db, 'friends'), where('email', '==', user.email), where('status', '==', 'PENDING'));
     const unsubscribeRequests = onSnapshot(qRequests, (snapshot) => {
       const requestsList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Friend));
       setFriendRequests(requestsList);
-    });
+    }, reportReadError);
 
     return () => {
       unsubscribeLender();
