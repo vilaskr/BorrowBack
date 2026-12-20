@@ -210,13 +210,21 @@ export default function App() {
       toast.error(`Database sync failed (${error.code}). Your records could not be loaded.`, { id: 'database-sync' });
     }
 
+    function publishEntries() {
+      const unique = new Map<string, BorrowEntry>();
+      for (const entry of [...lenderEntriesRef.current, ...borrowerEntriesRef.current]) {
+        unique.set(entry.id, entry);
+      }
+      setEntries(Array.from(unique.values()));
+    }
+
     // Listen for entries where user is lender
     const qLender = query(collection(db, 'borrowEntries'), where('lenderID', '==', user.uid));
     const unsubscribeLender = onSnapshot(qLender, (snapshot) => {
       lenderEntriesRef.current = snapshot.docs
         .map(doc => ({ id: doc.id, ...doc.data() } as BorrowEntry))
         .filter(e => !e.hiddenByLender);
-      setEntries([...lenderEntriesRef.current, ...borrowerEntriesRef.current]);
+      publishEntries();
     }, reportReadError);
 
     // Listen for entries where user is borrower (by email)
@@ -225,7 +233,7 @@ export default function App() {
       borrowerEntriesRef.current = snapshot.docs
         .map(doc => ({ id: doc.id, ...doc.data() } as BorrowEntry))
         .filter(e => !e.hiddenByBorrower);
-      setEntries([...lenderEntriesRef.current, ...borrowerEntriesRef.current]);
+      publishEntries();
     }, reportReadError);
 
     // Listen for friends
@@ -244,6 +252,8 @@ export default function App() {
     }, reportReadError);
 
     return () => {
+      lenderEntriesRef.current = [];
+      borrowerEntriesRef.current = [];
       unsubscribeLender();
       unsubscribeBorrower();
       unsubscribeFriends();
